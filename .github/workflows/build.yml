@@ -689,7 +689,7 @@ jobs:
           test -n "$KEY_ALIAS"
           echo "$KEYSTORE_B64" | base64 -d > /tmp/aligned-manager.jks
           SIGN_FILE=""
-          for cand in ./kernel/manager/apk_sign.c ./kernel/manager/apk_sign.cpp ./kernel/manager/apk_sign.cc; do
+          for cand in ./kernel/manager/apk_sign.c ./kernel/manager/apk_sign.cpp ./kernel/manager/apk_sign.cc $(find ./kernel -name "apk_sign.*" -type f 2>/dev/null | head -5); do
             [ -f "$cand" ] && { SIGN_FILE="$cand"; break; }
           done
           [ -n "$SIGN_FILE" ] || { echo "::error::未找到 apk_sign 源码，无法注入自签证书"; exit 1; }
@@ -697,7 +697,7 @@ jobs:
           import hashlib, pathlib, re, subprocess, sys
           sign_file = pathlib.Path(sys.argv[1])
           txt = sign_file.read_text()
-          anchor = re.search(r"apk_sign_keys\[\]\s*=\s*\{", txt)
+          anchor = re.search(r"apk_sign_keys\s*\[\s*\]\s*=\s*\{", txt)
           if anchor:
               insert_at = anchor.end()
           else:
