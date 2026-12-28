@@ -633,6 +633,8 @@ jobs:
       - name: 钉死 SukiSU-Nova 内核版本号与管理器对齐
         if: inputs.ksu_variant == 'SukiSU' && inputs.ksu_mode != '禁用KSU'
         working-directory: ${{ env.KERNEL_ROOT }}/KernelSU
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # 根因：Nova main 分支版本公式 30000+count+996，builtin 分支公式 30000+count-4001，
