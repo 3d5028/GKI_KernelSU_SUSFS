@@ -697,14 +697,27 @@ jobs:
           import hashlib, pathlib, re, subprocess, sys
           sign_file = pathlib.Path(sys.argv[1])
           txt = sign_file.read_text()
+          # Layouts seen in the wild:
+          #  A) static table:  } apk_sign_keys[] = { {size, "hash"}, ... };
+          #  B) if-chain:     if (check_v2_signature(path, SIZE, "hash")) return true;
+          #  C) macro config: KSU_EXPECTED_SIZE/HASH in Kbuild/Makefile (handled by caller via env, not here)
           anchor = re.search(r"apk_sign_keys\s*\[\s*\]\s*=\s*\{", txt)
+          insert_at = None
+          mode = None
           if anchor:
               insert_at = anchor.end()
+              mode = "table"
           else:
-              m = re.search(r"(struct\s+apk_sign_key\s*\w*\s*\[\]\s*=\s*\{)(.*?)(^\};)?", txt, re.S | re.M)
-              if not m:
-                  raise SystemExit("apk_sign_keys table not found in " + str(sign_file))
-              insert_at = m.end(2)
+              mchain = re.search(r"(if\s*\(\s*check_v2_signature\([^)]*\)\s*\)\s*\{?\s*\n?\s*return\s+true\s*;)?", txt)
+              # fallback B: insert a new if-block right after the is_manager_apk opening brace
+              fpos = txt.find("is_manager_apk")
+              if fpos >= 0:
+                  brace = txt.find("{", fpos)
+                  if brace >= 0:
+                      insert_at = brace + 1
+                      mode = "chain"
+          if insert_at is None:
+              raise SystemExit("no apk_sign anchor (table/chain) in " + str(sign_file))
           out = subprocess.run(
               ["keytool", "-exportcert", "-alias", __import__("os").environ["KEY_ALIAS"], "-keystore", "/tmp/aligned-manager.jks",
                "-storepass", __import__("os").environ["KEYSTORE_PASSWORD"], "-rfc"],
@@ -719,11 +732,14 @@ jobs:
           size = len(der)
           sha = hashlib.sha256(der).hexdigest()
           print(f"aligned manager cert: size={size} (0x{size:x}) sha256={sha}")
-          entry = ("    { 0x%x, \"%s\" }, // aligned-manager (co-built)\n" % (size, sha))
+          entry_tbl = ("    { 0x%x, \"%s\" }, // aligned-manager (co-built)\n" % (size, sha))
+          entry_chain = ("\n\t// aligned-manager (co-built)\n\tif (check_v2_signature(path, 0x%x, \"%s\"))\n\t\treturn true;\n" % (size, sha))
           if sha in txt:
               print("cert already present, skip")
               sys.exit(0)
-          new_txt = txt[:insert_at] + "\n" + entry + txt[insert_at:]
+          payload = entry_tbl if mode == "table" else entry_chain
+          sep = "\n" if mode == "table" else ""
+          new_txt = txt[:insert_at] + sep + payload + txt[insert_at:]
           sign_file.write_text(new_txt)
           print("baked into", sign_file)
           PYEOF
