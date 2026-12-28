@@ -670,6 +670,65 @@ jobs:
           grep -n '^KSU_VERSION' "$PIN_FILE"
           echo "PINNED_KSU_VERSION=$PINNED_VERSION" >> "$GITHUB_ENV"
 
+      # Co-build alignment: bake this fork's manager signing cert into the
+      # kernel throne table so the self-signed manager is crowned by the
+      # kernel (manager_appid valid -> fd pre-install + seccomp allow).
+      # Cert fingerprint is derived from the fork secret keystore at build
+      # time; the keystore itself never enters the kernel tree.
+      - name: Bake aligned manager signature into kernel
+        if: inputs.ksu_variant == 'SukiSU' && inputs.ksu_mode != '禁用KSU'
+        working-directory: ${{ env.KERNEL_ROOT }}/KernelSU
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_B64"
+          test -n "$KEYSTORE_PASSWORD"
+          test -n "$KEY_ALIAS"
+          echo "$KEYSTORE_B64" | base64 -d > /tmp/aligned-manager.jks
+          SIGN_FILE=""
+          for cand in ./kernel/manager/apk_sign.c ./kernel/manager/apk_sign.cpp ./kernel/manager/apk_sign.cc; do
+            [ -f "$cand" ] && { SIGN_FILE="$cand"; break; }
+          done
+          [ -n "$SIGN_FILE" ] || { echo "::error::未找到 apk_sign 源码，无法注入自签证书"; exit 1; }
+          python3 - "$SIGN_FILE" <<'PYEOF'
+          import hashlib, pathlib, re, subprocess, sys
+          sign_file = pathlib.Path(sys.argv[1])
+          txt = sign_file.read_text()
+          anchor = re.search(r"apk_sign_keys\[\]\s*=\s*\{", txt)
+          if anchor:
+              insert_at = anchor.end()
+          else:
+              m = re.search(r"(struct\s+apk_sign_key\s*\w*\s*\[\]\s*=\s*\{)(.*?)(^\};)?", txt, re.S | re.M)
+              if not m:
+                  raise SystemExit("apk_sign_keys table not found in " + str(sign_file))
+              insert_at = m.end(2)
+          out = subprocess.run(
+              ["keytool", "-exportcert", "-alias", __import__("os").environ["KEY_ALIAS"], "-keystore", "/tmp/aligned-manager.jks",
+               "-storepass", __import__("os").environ["KEYSTORE_PASSWORD"], "-rfc"],
+              capture_output=True, text=True)
+          if out.returncode != 0:
+              raise SystemExit("keytool exportcert failed: " + out.stderr[-400:])
+          der = b"".join(line.encode() for line in out.stdout.splitlines()
+                           if "CERTIFICATE" not in line and line.strip()
+                           and "\u8bf7\u8f93\u5165" not in line)
+          import base64 as _b64
+          der = _b64.b64decode(der)
+          size = len(der)
+          sha = hashlib.sha256(der).hexdigest()
+          print(f"aligned manager cert: size={size} (0x{size:x}) sha256={sha}")
+          entry = ("    { 0x%x, \"%s\" }, // aligned-manager (co-built)\n" % (size, sha))
+          if sha in txt:
+              print("cert already present, skip")
+              sys.exit(0)
+          new_txt = txt[:insert_at] + "\n" + entry + txt[insert_at:]
+          sign_file.write_text(new_txt)
+          print("baked into", sign_file)
+          PYEOF
+          grep -n 'aligned-manager (co-built)' "$SIGN_FILE"
+
       - name: 配置 SukiSU 管理器信息
         if: (inputs.ksu_variant == 'SukiSU' || inputs.ksu_variant == 'SukiSU(40726)' || inputs.ksu_variant == 'SukiSU(40548)') && inputs.ksu_mode != '禁用KSU'
         working-directory: ${{ env.KERNEL_ROOT }}/KernelSU
