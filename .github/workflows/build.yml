@@ -630,6 +630,44 @@ jobs:
             echo "KSU_LATEST_COMMIT_DATE=未知" >> $GITHUB_ENV
           fi
 
+      - name: 钉死 SukiSU-Nova 内核版本号与管理器对齐
+        if: inputs.ksu_variant == 'SukiSU' && inputs.ksu_mode != '禁用KSU'
+        working-directory: ${{ env.KERNEL_ROOT }}/KernelSU
+        run: |
+          set -euo pipefail
+          # 根因：Nova main 分支版本公式 30000+count+996，builtin 分支公式 30000+count-4001，
+          # 构建实际使用 builtin 分支（setup.sh -s builtin），其计数回落本地 rev-list 时与 main 计数不一致，
+          # 导致内核版本可高于 get-manager 按 main 计算的上限（实测 35207 > 35198，错位 9）。
+          # 修复：按 get-manager 同口径（GitHub main 的 VERSION_BASE/OFFSET 与提交数）计算目标版本并钉死，
+          # 同时把本地计数公式替换为固定表达式，避免 CI 网络/API 差异再次漂移。
+          PIN_FILE=""
+          for cand in ./kernel/kbuild-config/version.mk ./kernel/Kbuild ./kernel/Makefile; do
+            if [ -f "$cand" ] && grep -q 'KSU_VERSION' "$cand"; then PIN_FILE="$cand"; break; fi
+          done
+          [ -n "$PIN_FILE" ] || { echo "::error::未找到 SukiSU 版本定义文件"; exit 1; }
+          MAIN_SHA=$(gh api "repos/SukiSU-Nova/SukiSU-Nova/commits/main" --jq '.sha')
+          [[ "$MAIN_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::无法获取 SukiSU-Nova main 提交"; exit 1; }
+          MAIN_COUNT=$(gh api --include "repos/SukiSU-Nova/SukiSU-Nova/commits?sha=$MAIN_SHA&per_page=1" | sed -nE '/^[Ll][Ii][Nn][Kk]:/s/.*[?&]page=([0-9]+)>; rel="last".*/\1/p' | tail -n1)
+          VERSION_RULE=$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/SukiSU-Nova/SukiSU-Nova/contents/kernel/Kbuild?ref=$MAIN_SHA")
+          VERSION_BASE=$(awk '$1 == "VERSION_BASE" {print $3; exit}' <<< "$VERSION_RULE")
+          VERSION_OFFSET=$(awk '$1 == "VERSION_OFFSET" {print $3; exit}' <<< "$VERSION_RULE")
+          OFFSET_SIGN=$(awk '$1 == "KSU_VERSION" && match($0, /[+-][[:space:]]*\$\(VERSION_OFFSET\)/) {print substr($0,RSTART,1); exit}' <<< "$VERSION_RULE")
+          [[ "$MAIN_COUNT" =~ ^[0-9]+$ && "$VERSION_BASE" =~ ^[0-9]+$ && "$VERSION_OFFSET" =~ ^[0-9]+$ && "$OFFSET_SIGN" =~ ^[+-]$ ]] || { echo "::error::无法解析 SukiSU-Nova 版本规则"; exit 1; }
+          if [ "$OFFSET_SIGN" == "+" ]; then PINNED_VERSION=$((VERSION_BASE + MAIN_COUNT + VERSION_OFFSET)); else PINNED_VERSION=$((VERSION_BASE + MAIN_COUNT - VERSION_OFFSET)); fi
+          echo "钉死 KSU_VERSION=$PINNED_VERSION (base=$VERSION_BASE count=$MAIN_COUNT offset=$VERSION_OFFSET sign=$OFFSET_SIGN file=$PIN_FILE)"
+          python3 - "$PIN_FILE" "$PINNED_VERSION" <<'PYEOF'
+          import re, sys
+          path, ver = sys.argv[1], sys.argv[2]
+          txt = open(path, encoding='utf-8').read()
+          new, n = re.subn(r'^KSU_VERSION\s*:=.*$', f'KSU_VERSION     := {ver}', txt, count=1, flags=re.M)
+          if n != 1:
+              raise SystemExit(f'KSU_VERSION pin failed: {path}')
+          open(path, 'w', encoding='utf-8').write(new)
+          print(f'pinned {path}: {ver}')
+          PYEOF
+          grep -n '^KSU_VERSION' "$PIN_FILE"
+          echo "PINNED_KSU_VERSION=$PINNED_VERSION" >> "$GITHUB_ENV"
+
       - name: 配置 SukiSU 管理器信息
         if: (inputs.ksu_variant == 'SukiSU' || inputs.ksu_variant == 'SukiSU(40726)' || inputs.ksu_variant == 'SukiSU(40548)') && inputs.ksu_mode != '禁用KSU'
         working-directory: ${{ env.KERNEL_ROOT }}/KernelSU
@@ -1526,7 +1564,14 @@ jobs:
           fi
 
           if [ "${{ inputs.ksu_mode }}" != "禁用KSU" ] && { [ "${{ inputs.ksu_variant }}" == "SukiSU" ] || [ "${{ inputs.ksu_variant }}" == "SukiSU(40726)" ] || [ "${{ inputs.ksu_variant }}" == "SukiSU(40548)" ] || [ "${{ inputs.ksu_variant }}" == "BakaSU" ] || [ "${{ inputs.ksu_variant }}" == "Next" ]; }; then
-            if [[ "${{ inputs.use_kpm }}" == enabled* ]] || [[ "${{ inputs.use_kpm }}" == patched* ]]; then
+            if [[ "${{ inputs.use_kpm }}" == disabled* ]]; then
+              # 显式关闭 KPM：Nova main 分支 KPM default y，builtin 分支 default n，两套版本线不一致；
+              # 若只在 enabled 时写 CONFIG_KPM=y、disabled 时什么都不写，main 线会按默认 y 误开 KPM。
+              # 这里先删掉可能残留的 CONFIG_KPM=y / not-set 行，再写入明确的未设置行以覆盖 Kconfig 默认值。
+              sed -i '/^CONFIG_KPM=y$/d; /^# CONFIG_KPM is not set$/d' "$DEFCONFIG"
+              echo "# CONFIG_KPM is not set" >> "$DEFCONFIG"
+              echo "KPM 已显式禁用 (disabled)"
+            elif [[ "${{ inputs.use_kpm }}" == enabled* ]] || [[ "${{ inputs.use_kpm }}" == patched* ]]; then
               if ! grep -RqsE '^[[:space:]]*config[[:space:]]+KPM([[:space:]]|$)' common KernelSU 2>/dev/null; then
                 echo "错误: 已请求启用 KPM，但当前 KernelSU 代码未声明 CONFIG_KPM" >&2
                 exit 1
