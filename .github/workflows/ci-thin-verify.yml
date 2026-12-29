@@ -42,6 +42,14 @@ on:
         required: false
         type: boolean
         default: false
+      lto_mode:
+        description: "LTO 模式（thin=CI 原样，full=Full LTO 极致优化）"
+        required: false
+        type: choice
+        options:
+          - thin
+          - full
+        default: thin
       artifact_upload_mode:
         description: "产物上传模式"
         required: false
@@ -70,6 +78,7 @@ jobs:
       use_rekernel: ${{ inputs.use_rekernel }}
       use_nomount: ${{ inputs.use_nomount }}
       use_networking: ${{ inputs.use_networking }}
+      lto_mode: ${{ inputs.lto_mode }}
       cve_2026_43499_patch: false
       export_susfs_patches: false
       enable_susfs: true
