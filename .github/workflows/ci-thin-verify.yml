@@ -1,4 +1,7 @@
 name: corot thin-LTO verify
+# 定位：GitHub 免费算力按政策不做量产内核编译，本 workflow 仅做 thin LTO
+# 冒烟测试（基线可编译 / 上游合并回归 / 产物可驱动设备验证）；
+# LTO=full 成品一律在 ECS 云服务器编译（ld.lld 峰值 RSS ~21.5GB）。
 
 permissions:
   contents: write
