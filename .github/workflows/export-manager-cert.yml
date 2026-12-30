@@ -1,0 +1,38 @@
+name: export manager signing cert (public key only)
+
+# 导出内核里 baked 的 manager 签名证书（公钥证书，可公开）。
+# 只做 keytool -exportcert -rfc，不导出私钥；产物是 DER (cert.der) + sha256。
+# 用途：ECS 跑 one_shot_build.sh 时把 /root/build/cert.der 放进固定路径，
+# 否则证书不会被写进 KernelSU/kernel/**/apk_sign.*（管理器不被认证）。
+on:
+  workflow_dispatch:
+
+jobs:
+  export_cert:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: export public cert from keystore secret
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_B64"
+          test -n "$KEYSTORE_PASSWORD"
+          test -n "$KEY_ALIAS"
+          echo "$KEYSTORE_B64" | base64 -d > /tmp/aligned-manager.jks
+          keytool -exportcert -alias "$KEY_ALIAS" -keystore /tmp/aligned-manager.jks \
+            -storepass "$KEYSTORE_PASSWORD" -file /tmp/cert.der >/dev/null 2>&1
+          wc -c /tmp/cert.der
+          sha256sum /tmp/cert.der
+          # 公钥证书，可公开：base64 打到日志（下面用 artifact 更方便）
+          base64 -w0 /tmp/cert.der > cert.der.b64
+          echo "CERT_B64=$(cat cert.der.b64)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manager-cert
+          path: |
+            /tmp/cert.der
+            cert.der.b64
+          if-no-files-found: error
