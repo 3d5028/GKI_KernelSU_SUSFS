@@ -47,7 +47,7 @@ on:
       use_zram:
         required: true
         type: boolean
-        default: true
+        default: false  # 2026-12-30 corot 实测：覆盖 lib/lz4 改变 9 个 KMI 符号 CRC -> built-in mifs disagrees -> bootloop；除非确认设备无依赖 LZ4 符号的内置模块，勿开
       use_bbg:
         required: true
         type: boolean

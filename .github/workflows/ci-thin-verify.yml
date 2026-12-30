@@ -72,7 +72,7 @@ jobs:
       ksu_mode: "关闭"
       version: ""
       build_time: ""
-      use_zram: true
+      use_zram: false
       use_bbg: ${{ inputs.use_bbg }}
       use_kpm: "disabled (关闭)"
       use_rekernel: ${{ inputs.use_rekernel }}
