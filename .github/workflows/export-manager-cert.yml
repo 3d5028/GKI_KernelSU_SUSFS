@@ -1,6 +1,6 @@
 name: export manager signing cert (public key only)
 
-# 导出内核里 baked 的 manager 签名证书（公钥证书，可公开）。
+# 导出内核里已写入的 manager 签名证书（公钥证书，可公开）。
 # 只做 keytool -exportcert -rfc，不导出私钥；产物是 DER (cert.der) + sha256。
 # 用途：ECS 跑 one_shot_build.sh 时把 /root/build/cert.der 放进固定路径，
 # 否则证书不会被写进 KernelSU/kernel/**/apk_sign.*（管理器不被认证）。
