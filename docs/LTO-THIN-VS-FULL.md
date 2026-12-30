@@ -18,7 +18,8 @@
 ## 功能开关（两边一致）
 
 `use_bbg` / `use_networking`（BBRv3+IPSet+Qdisc+WireGuard+CIFS）/ `use_rekernel` / `use_nomount`
-/ `use_zram` / `enable_susfs`（KSU_SUSFS 系列）/ `use_kpm: "disabled (关闭)"`（**KPM 会 bootloop，固定关**）。
+/ `use_zram` / `enable_susfs`（KSU_SUSFS 系列）/ `use_kpm: "disabled (关闭)"`（builtin 分支 Kconfig 默认 n；
+本机无 KernelPatch 故开启也无实际效果，**没有实测证据说 KPM 会 bootloop**）。
 
 ## ECS 上 full LTO 的最小命令（已实测）
 
